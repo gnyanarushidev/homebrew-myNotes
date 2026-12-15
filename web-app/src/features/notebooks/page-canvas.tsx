@@ -98,20 +98,21 @@ export default function PageCanvas({ page, index, zoom, template, paperColor, to
   function finish(event: PointerEvent<HTMLDivElement>, cancelled = false) {
     const g = gesture.current;
     if (!g || g.pointer !== event.pointerId) return;
-    if (!cancelled) move(event);
+    const preservePartial = g.mode === "ink" || g.mode === "erase";
+    if (!cancelled || preservePartial) move(event);
     gesture.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    if (!cancelled) {
-      if (g.mode === "lasso") {
-        const ids = g.points.length > 2 ? page.strokes.filter(stroke => lassoContains(stroke, g.points)).map(stroke => stroke.id) : page.strokes.filter(stroke => hitStroke(stroke, g.first, g.first, 6 / scale)).slice(-1).map(stroke => stroke.id);
-        select({ pageId: page.id, ids });
-      } else if (g.strokes !== g.original && g.strokes.length <= 20000) commit(g.strokes);
+    if (!cancelled && g.mode === "lasso") {
+      const ids = g.points.length > 2 ? page.strokes.filter(stroke => lassoContains(stroke, g.points)).map(stroke => stroke.id) : page.strokes.filter(stroke => hitStroke(stroke, g.first, g.first, 6 / scale)).slice(-1).map(stroke => stroke.id);
+      select({ pageId: page.id, ids });
+    } else if ((!cancelled || preservePartial) && g.strokes !== g.original && g.strokes.length <= 20000) {
+      commit(g.strokes);
     }
     setPreview(null);
     editing(false);
   }
   const imageScale = image ? Math.min((size.width - 100) / image.width, (size.height - 120) / image.height) : 1;
-  return <div ref={wrapper} className={styles.paper} style={{ width: size.width * scale, height: size.height * scale, cursor: tool === "hand" ? "grab" : tool === "text" ? "text" : "crosshair", touchAction: tool === "hand" || tool === "text" ? "auto" : "none" }} role="application" aria-label={`Drawing page ${index + 1}`} tabIndex={0} data-page-id={page.id} data-stroke-count={page.strokes.length} onPointerDown={down} onPointerMove={move} onPointerUp={event => finish(event)} onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}>
+  return <div ref={wrapper} className={styles.paper} style={{ width: size.width * scale, height: size.height * scale, cursor: tool === "hand" ? "grab" : tool === "text" ? "text" : "crosshair", touchAction: tool === "hand" || tool === "text" ? "auto" : "none" }} role="application" aria-label={`Drawing page ${index + 1}`} tabIndex={0} data-page-id={page.id} data-stroke-count={strokes.length} onPointerDown={down} onPointerMove={move} onPointerUp={event => finish(event)} onPointerCancel={event => finish(event, true)} onLostPointerCapture={event => finish(event, true)}>
     {(visible || preview) && <Stage width={size.width * scale} height={size.height * scale} scaleX={scale} scaleY={scale} listening={false}>
       <Layer clipX={0} clipY={0} clipWidth={size.width} clipHeight={size.height} listening={false}>
         <Rect width={size.width} height={size.height} fill={paperHex[paperColor]} />

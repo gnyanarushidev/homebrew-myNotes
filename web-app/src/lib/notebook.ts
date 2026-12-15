@@ -25,10 +25,19 @@ export const strokeSchema = z.object({
   geometry: z.enum(["shape", "polyline"]).optional(),
   rgba: rgbaSchema.optional(),
 });
+export const excalidrawDrawingSchema = z.object({
+  engine: z.literal("excalidraw"),
+  engineVersion: z.string().min(1).max(40),
+  sceneVersion: z.number().int().nonnegative(),
+  elements: z.array(z.unknown()).max(50000),
+  appState: z.record(z.string(), z.unknown()),
+  assets: z.array(z.string()).max(1000),
+});
 export const imageSchema = z.object({ mimeType: z.enum(["image/png", "image/jpeg"]), data: z.string().max(10_666_668).regex(/^[A-Za-z0-9+/]*={0,2}$/) });
 export const pageSchema = z.object({
   id: z.uuid(), template: z.enum(templates), color: z.enum(paperColors), size: z.enum(pageSizes),
   inheritsStyle: z.boolean(), strokes: z.array(strokeSchema).max(20000), text: z.string().max(100000).default(""),
+  drawing: excalidrawDrawingSchema.optional(),
   image: imageSchema.optional(),
 });
 export const documentSchema = z.object({

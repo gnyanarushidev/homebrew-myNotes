@@ -65,6 +65,147 @@ test("desktop-style drawing tools save editable ink, shapes, history, and PDF to
   await expect(page.getByRole("navigation", { name: "Notebooks", exact: true }).getByRole("link", { name: /Drawing workspace/ })).toBeVisible();
 });
 
+test("ink appears during a stroke and survives local draft save and reload", async ({ page, context, request }) => {
+  await installSession(context, request, "?user=invited");
+  const id = crypto.randomUUID();
+  await context.request.post("/api/notebooks", { headers: mutationHeaders, data: { id, document: newDocument("Live ink"), mutationId: crypto.randomUUID() } });
+  await page.goto(`/notebooks/${id}`);
+  await page.route(`**/api/notebooks/${id}`, route =>
+    route.request().method() === "PUT" ? route.abort("failed") : route.continue(),
+  );
+
+  const canvas = page.getByRole("application", { name: "Drawing page 1", exact: true });
+  await expect(canvas.locator("canvas").first()).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const scale = box.width / 612;
+  await page.mouse.move(box.x + 80 * scale, box.y + 180 * scale);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160 * scale, box.y + 220 * scale, { steps: 5 });
+  await expect.poll(async () => canvas.locator("canvas").first().evaluate((node, point) => {
+    const element = node as HTMLCanvasElement;
+    const rect = element.getBoundingClientRect();
+    const pixelRatioX = element.width / rect.width;
+    const pixelRatioY = element.height / rect.height;
+    const x = Math.round((point.x - rect.left) * pixelRatioX);
+    const y = Math.round((point.y - rect.top) * pixelRatioY);
+    const context = element.getContext("2d");
+    if (!context) return false;
+    for (let offsetX = -2; offsetX <= 2; offsetX++) for (let offsetY = -2; offsetY <= 2; offsetY++) {
+      const pixel = context.getImageData(x + offsetX, y + offsetY, 1, 1).data;
+      if (pixel[0] < 180 && pixel[1] < 180 && pixel[2] < 180) return true;
+    }
+    return false;
+  }, { x: box.x + 120 * scale, y: box.y + 200 * scale })).toBe(true);
+  await page.mouse.move(box.x + 220 * scale, box.y + 190 * scale, { steps: 5 });
+  await page.mouse.up();
+
+  await expect.poll(async () => {
+    return page.evaluate(async (notebookId) => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open("mynotes-recovery", 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return new Promise<number>((resolve, reject) => {
+        const request = database.transaction("drafts").objectStore("drafts").openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return resolve(0);
+          if (String(cursor.key).endsWith(`:${notebookId}`)) {
+            resolve(cursor.value.document.pages[0].strokes[0]?.points.length ?? 0);
+          } else {
+            cursor.continue();
+          }
+        };
+        request.onerror = () => reject(request.error);
+      });
+    }, id);
+  }).toBeGreaterThan(2);
+  await page.reload();
+  await expect(canvas).toHaveAttribute("data-stroke-count", "1");
+});
+
+test("keeps partial pen, pencil, highlighter, and shape strokes on pointer cancellation", async ({ page, context, request }) => {
+  await installSession(context, request, "?user=invited");
+  const tools = [
+    { label: "Pen", type: "pen" },
+    { label: "Pencil", type: "pencil" },
+    { label: "Highlighter", type: "highlighter" },
+    { label: "Rectangle", type: "rectangle" },
+    { label: "Circle", type: "circle" },
+    { label: "Line", type: "line" },
+    { label: "Arrow", type: "arrow" },
+  ];
+  for (const tool of tools) {
+    const id = crypto.randomUUID();
+    await context.request.post("/api/notebooks", { headers: mutationHeaders, data: { id, document: newDocument(`Interrupted ${tool.type}`), mutationId: crypto.randomUUID() } });
+    await page.goto(`/notebooks/${id}`);
+    await page.getByRole("button", { name: tool.label, exact: true }).click();
+
+    const canvas = page.getByRole("application", { name: "Drawing page 1", exact: true });
+    await expect(canvas.locator("canvas").first()).toBeVisible();
+    const box = (await canvas.boundingBox())!;
+    const scale = box.width / 612;
+    await page.mouse.move(box.x + 80 * scale, box.y + 180 * scale);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 150 * scale, box.y + 220 * scale, { steps: 5 });
+    await canvas.dispatchEvent("pointercancel", {
+      pointerId: 1,
+      pointerType: "mouse",
+      button: 0,
+      clientX: box.x + 150 * scale,
+      clientY: box.y + 220 * scale,
+    });
+    await page.mouse.up();
+
+    await expect.poll(async () => {
+      const record = await (await context.request.get(`/api/notebooks/${id}`)).json() as NotebookRecord;
+      return record.document.pages[0].strokes[0]?.tool;
+    }).toBe(tool.type);
+    await expect(canvas).toHaveAttribute("data-stroke-count", "1");
+  }
+});
+
+test("keeps partial erasure when the browser cancels a pointer gesture", async ({ page, context, request }) => {
+  await installSession(context, request, "?user=invited");
+  const id = crypto.randomUUID();
+  const document = newDocument("Interrupted eraser");
+  document.pages[0].strokes = [{
+    id: crypto.randomUUID(),
+    tool: "line",
+    geometry: "polyline",
+    points: [{ x: 100, y: 200 }, { x: 300, y: 200 }],
+    color: "#000000",
+    width: 3,
+    opacity: 1,
+  }];
+  await context.request.post("/api/notebooks", { headers: mutationHeaders, data: { id, document, mutationId: crypto.randomUUID() } });
+  await page.goto(`/notebooks/${id}`);
+  await page.getByRole("button", { name: "Eraser", exact: true }).click();
+
+  const canvas = page.getByRole("application", { name: "Drawing page 1", exact: true });
+  await expect(canvas.locator("canvas").first()).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const scale = box.width / 612;
+  await page.mouse.move(box.x + 150 * scale, box.y + 200 * scale);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 250 * scale, box.y + 200 * scale, { steps: 5 });
+  await canvas.dispatchEvent("pointercancel", {
+    pointerId: 1,
+    pointerType: "mouse",
+    button: 0,
+    clientX: box.x + 250 * scale,
+    clientY: box.y + 200 * scale,
+  });
+  await page.mouse.up();
+
+  await expect.poll(async () => {
+    const record = await (await context.request.get(`/api/notebooks/${id}`)).json() as NotebookRecord;
+    return record.document.pages[0].strokes.length;
+  }).toBe(0);
+  await expect(canvas).toHaveAttribute("data-stroke-count", "0");
+});
+
 test("Mac export import preserves transformed geometry and styles, deduplicates retries, and respects ownership", async ({ page, context, request }) => {
   await installSession(context, request, "?user=invited");
   await page.goto("/notebooks");

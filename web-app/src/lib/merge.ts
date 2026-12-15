@@ -46,7 +46,7 @@ export function mergeDocuments(base: NotebookDocument, local: NotebookDocument, 
   try {
     const pages = items(b.pages, l.pages, r.pages, (b, l, r): NotePage => ({
       id: b.id, size: value(b.size, l.size, r.size), template: value(b.template, l.template, r.template), color: value(b.color, l.color, r.color),
-      inheritsStyle: value(b.inheritsStyle, l.inheritsStyle, r.inheritsStyle), text: value(b.text, l.text, r.text), image: value(b.image, l.image, r.image),
+      inheritsStyle: value(b.inheritsStyle, l.inheritsStyle, r.inheritsStyle), text: value(b.text, l.text, r.text), drawing: value(b.drawing, l.drawing, r.drawing), image: value(b.image, l.image, r.image),
       strokes: items(b.strokes, l.strokes, r.strokes, () => { throw new MergeConflict(); }),
     }));
     if (!pages.length || pages.length > 300) return null;
