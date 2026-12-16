@@ -250,16 +250,50 @@ enum DrawingStorage {
 
 #if os(macOS)
 enum MacDrawingStorage {
+    private static let writeQueue = DispatchQueue(label: "MyNotes.macDrawingStorage.write")
+
     static func read(from name: String, directory: URL) throws -> [MacStroke] {
+        writeQueue.sync {}
         guard name == URL(fileURLWithPath: name).lastPathComponent else { throw NotebookTransferError.invalidFile }
         return try JSONDecoder().decode([MacStroke].self, from: Data(contentsOf: directory.appendingPathComponent(name)))
     }
+
     static func write(_ strokes: [MacStroke], name: String, directory: URL) throws {
         guard name == URL(fileURLWithPath: name).lastPathComponent else { throw NotebookTransferError.invalidFile }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(strokes).write(to: directory.appendingPathComponent(name), options: .atomic)
     }
+
+    static func writeAsync(
+        _ strokes: [MacStroke],
+        name: String,
+        directory: URL,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        writeAsync(strokes, name: name, directory: directory, writer: write, completion: completion)
+    }
+
+    static func writeAsync(
+        _ strokes: [MacStroke],
+        name: String,
+        directory: URL,
+        writer: @escaping ([MacStroke], String, URL) throws -> Void,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        writeQueue.async {
+            let result: Result<Void, Error>
+            do {
+                try writer(strokes, name, directory)
+                result = .success(())
+            } catch {
+                result = .failure(error)
+            }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
     static func loadForExport(from fileName: String) throws -> [MacStroke] {
+        writeQueue.sync {}
         do {
             let data = try Data(contentsOf: DrawingStorage.urlForReading(fileName))
             return try JSONDecoder().decode([MacStroke].self, from: data)
@@ -269,15 +303,16 @@ enum MacDrawingStorage {
     }
 
     static func load(from fileName: String) -> [MacStroke] {
+        writeQueue.sync {}
         let url = DrawingStorage.urlForReading(fileName)
         guard let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSONDecoder().decode([MacStroke].self, from: data)) ?? []
     }
 
     static func save(_ strokes: [MacStroke], to fileName: String) {
-        let url = FileStore.url(forDrawing: fileName)
-        guard let data = try? JSONEncoder().encode(strokes) else { return }
-        try? data.write(to: url, options: .atomic)
+        try? writeQueue.sync {
+            try write(strokes, name: fileName, directory: FileStore.readDrawingsDirectory)
+        }
     }
 }
 #endif

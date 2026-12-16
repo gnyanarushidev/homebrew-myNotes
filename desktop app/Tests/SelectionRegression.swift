@@ -23,6 +23,7 @@ private final class SelectionWindow: NSWindow {
     let root = MacNotebookCanvasNSView(frame: CGRect(x: 0, y: 0, width: 900, height: 1800))
     let window: SelectionWindow
     var saves: [ObjectIdentifier: [[MacStroke]]] = [:]
+    private var eventNumber = 0
 
     var canvases: [MacCanvasNSView] {
         root.subviews.compactMap { $0 as? MacCanvasNSView }
@@ -89,6 +90,30 @@ private final class SelectionWindow: NSWindow {
         }
     }
 
+    func send(_ type: NSEvent.EventType, on canvas: MacCanvasNSView, point: CGPoint) throws {
+        eventNumber += 1
+        let documentPoint = CGPoint(
+            x: point.x + canvas.documentOrigin.x,
+            y: point.y + canvas.documentOrigin.y
+        )
+        let location = canvas.convert(camera.canvasPoint(fromPagePoint: documentPoint), to: nil)
+        guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: eventNumber, clickCount: 1,
+            pressure: type == .leftMouseUp ? 0 : 1) else {
+            throw Failure(description: "Could not create drawing event")
+        }
+        switch type {
+        case .leftMouseDown: canvas.mouseDown(with: event)
+        case .leftMouseDragged: canvas.mouseDragged(with: event)
+        case .leftMouseUp:
+            window.history.beginUndoGrouping()
+            canvas.mouseUp(with: event)
+            window.history.endUndoGrouping()
+        default: break
+        }
+    }
+
     func deleting(_ action: () -> Void) {
         window.history.beginUndoGrouping()
         action()
@@ -152,6 +177,89 @@ private final class SelectionWindow: NSWindow {
             try expect(!f.controller.hasSelection && f.canvases.map(\.strokes) == original,
                        "Empty selection changed ink or enabled deletion")
             try expect(f.saves.isEmpty && !f.window.history.canUndo, "Empty selection saved or registered undo")
+        }
+
+        test("drawing continues while local persistence is blocked") { f in
+            let canvas = f.canvases[0]
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MyNotes.DrawingRegression.\(UUID().uuidString)", isDirectory: true)
+            let fileName = "drawing.json"
+            let writerStarted = DispatchSemaphore(value: 0)
+            let releaseWriter = DispatchSemaphore(value: 0)
+            let writesCompleted = DispatchGroup()
+            var writerHasBlocked = false
+            var failures: [String] = []
+            defer {
+                releaseWriter.signal()
+                try? FileManager.default.removeItem(at: directory)
+            }
+
+            let original = MacStroke(
+                points: [MacPoint(CGPoint(x: 100, y: 700)), MacPoint(CGPoint(x: 300, y: 700))],
+                tool: .line,
+                style: MacStrokeStyle(color: .black, width: 3)
+            )
+            canvas.strokes = [original]
+            canvas.onStrokesChanged = { strokes in
+                writesCompleted.enter()
+                MacDrawingStorage.writeAsync(
+                    strokes,
+                    name: fileName,
+                    directory: directory,
+                    writer: { snapshot, name, directory in
+                        if !writerHasBlocked {
+                            writerHasBlocked = true
+                            writerStarted.signal()
+                            _ = releaseWriter.wait(timeout: .now() + 10)
+                        }
+                        try MacDrawingStorage.write(snapshot, name: name, directory: directory)
+                    },
+                    completion: { result in
+                        if case .failure(let error) = result { failures.append(error.localizedDescription) }
+                        writesCompleted.leave()
+                    }
+                )
+            }
+
+            @MainActor func draw(_ tool: MacDrawingTool, y: CGFloat) throws {
+                f.root.updateToolState(selectedTool: tool, toolSettings: EditorToolSettings())
+                try f.send(.leftMouseDown, on: canvas, point: CGPoint(x: 100, y: y))
+                try f.send(.leftMouseDragged, on: canvas, point: CGPoint(x: 150, y: y + 25))
+                try f.send(.leftMouseUp, on: canvas, point: CGPoint(x: 180, y: y + 40))
+                try expect(!canvas.isHandlingInkGesture, "\(tool.rawValue) gesture did not finish during persistence")
+            }
+
+            let tools: [MacDrawingTool] = [.pen, .pencil, .highlighter, .rectangle, .circle, .line, .arrow]
+            try draw(tools[0], y: 120)
+            try expect(writerStarted.wait(timeout: .now() + 2) == .success,
+                       "The local drawing writer did not start asynchronously")
+            for (index, tool) in tools.dropFirst().enumerated() {
+                try draw(tool, y: CGFloat(200 + index * 75))
+            }
+
+            f.root.updateToolState(selectedTool: .eraser, toolSettings: EditorToolSettings())
+            try f.send(.leftMouseDown, on: canvas, point: CGPoint(x: 150, y: 700))
+            try f.send(.leftMouseDragged, on: canvas, point: CGPoint(x: 250, y: 700))
+            let erasedState = canvas.strokes
+            canvas.updateStrokesFromBinding([original])
+            try expect(canvas.strokes == erasedState && canvas.isHandlingInkGesture,
+                       "A stale SwiftUI update restored erased strokes during a gesture")
+            try f.send(.leftMouseUp, on: canvas, point: CGPoint(x: 250, y: 700))
+            try expect(canvas.strokes.map(\.tool) == tools && !canvas.isHandlingInkGesture,
+                       "Eraser or another tool lost work while persistence was pending")
+            try expect(writesCompleted.wait(timeout: .now()) == .timedOut,
+                       "The persistence test writer did not remain blocked during drawing")
+
+            releaseWriter.signal()
+            let deadline = Date().addingTimeInterval(5)
+            while writesCompleted.wait(timeout: .now()) != .success && Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            try expect(writesCompleted.wait(timeout: .now()) == .success && failures.isEmpty,
+                       "Queued drawing saves did not all complete successfully: \(failures)")
+            let persistedTools = try MacDrawingStorage.read(from: fileName, directory: directory).map(\.tool)
+            try expect(persistedTools == tools,
+                       "The ordered local save did not persist the latest pen, pencil, shape, and eraser state")
         }
 
         test("selecting a different page clears the previous selection") { f in

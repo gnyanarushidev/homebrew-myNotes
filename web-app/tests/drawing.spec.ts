@@ -146,11 +146,14 @@ test("keeps partial pen, pencil, highlighter, and shape strokes on pointer cance
     await expect(canvas.locator("canvas").first()).toBeVisible();
     const box = (await canvas.boundingBox())!;
     const scale = box.width / 612;
+    await canvas.evaluate(node => node.addEventListener("pointerdown", event => {
+      node.setAttribute("data-test-pointer-id", String((event as PointerEvent).pointerId));
+    }, { once: true }));
     await page.mouse.move(box.x + 80 * scale, box.y + 180 * scale);
     await page.mouse.down();
     await page.mouse.move(box.x + 150 * scale, box.y + 220 * scale, { steps: 5 });
     await canvas.dispatchEvent("pointercancel", {
-      pointerId: 1,
+      pointerId: Number(await canvas.getAttribute("data-test-pointer-id")),
       pointerType: "mouse",
       button: 0,
       clientX: box.x + 150 * scale,
@@ -187,11 +190,14 @@ test("keeps partial erasure when the browser cancels a pointer gesture", async (
   await expect(canvas.locator("canvas").first()).toBeVisible();
   const box = (await canvas.boundingBox())!;
   const scale = box.width / 612;
+  await canvas.evaluate(node => node.addEventListener("pointerdown", event => {
+    node.setAttribute("data-test-pointer-id", String((event as PointerEvent).pointerId));
+  }, { once: true }));
   await page.mouse.move(box.x + 150 * scale, box.y + 200 * scale);
   await page.mouse.down();
   await page.mouse.move(box.x + 250 * scale, box.y + 200 * scale, { steps: 5 });
   await canvas.dispatchEvent("pointercancel", {
-    pointerId: 1,
+    pointerId: Number(await canvas.getAttribute("data-test-pointer-id")),
     pointerType: "mouse",
     button: 0,
     clientX: box.x + 250 * scale,

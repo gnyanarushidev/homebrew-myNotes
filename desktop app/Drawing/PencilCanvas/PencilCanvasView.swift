@@ -268,7 +268,7 @@ struct MacCanvasView: NSViewRepresentable {
             || nsView.debugLocked != debugLocked
             || nsView.debugOutside != debugOutside
         let cameraChanged = nsView.camera !== camera
-        nsView.strokes = strokes
+        nsView.updateStrokesFromBinding(strokes)
         nsView.selectedTool = selectedTool
         nsView.camera = camera
         nsView.camera?.surface = nsView
@@ -340,6 +340,11 @@ final class MacCanvasNSView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func becomeFirstResponder() -> Bool { true }
+
+    func updateStrokesFromBinding(_ strokes: [MacStroke]) {
+        guard !isHandlingInkGesture else { return }
+        self.strokes = strokes
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()

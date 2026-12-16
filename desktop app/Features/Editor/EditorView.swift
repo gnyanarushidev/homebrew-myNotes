@@ -213,6 +213,41 @@ struct EditorView: View {
         return newName
     }
 
+    private func persistMacDrawing(_ snapshot: [MacStroke]) {
+        guard drawingLoaded else { return }
+        let name: String
+        if let existing = page.drawingFileName {
+            name = existing
+        } else {
+            name = "\(page.id.uuidString).drawing.json"
+            page.drawingFileName = name
+        }
+        let directory = FileStore.readDrawingsDirectory
+        let key = directory.appendingPathComponent(name).path
+        page.updatedAt = .now
+        page.notebook?.updatedAt = .now
+        let metadataSaveFailure: String?
+        do {
+            try modelContext.save()
+            metadataSaveFailure = nil
+        } catch {
+            metadataSaveFailure = error.localizedDescription
+        }
+        MacDrawingStorage.writeAsync(snapshot, name: name, directory: directory) { result in
+            switch result {
+            case .success:
+                if let metadataSaveFailure {
+                    FileStore.saveFailures[key] = metadataSaveFailure
+                } else {
+                    FileStore.saveFailures.removeValue(forKey: key)
+                    savedStrokes = snapshot
+                }
+            case .failure(let error):
+                FileStore.saveFailures[key] = error.localizedDescription
+            }
+        }
+    }
+
     @ViewBuilder
     private var cursorDebugOverlay: some View {
         EmptyView()
@@ -238,7 +273,7 @@ struct EditorView: View {
         }
         .onChange(of: strokes) {
             page.hasDrawingContent = !strokes.isEmpty
-            try? modelContext.save()
+            persistMacDrawing(strokes)
         }
         .onChange(of: selectedPhoto) {
             loadSelectedPhoto()

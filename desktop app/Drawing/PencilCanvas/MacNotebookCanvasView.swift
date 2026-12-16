@@ -255,11 +255,25 @@ final class MacNotebookCanvasNSView: NSView {
                 page.drawingFileName = "\(page.id.uuidString).drawing.json"
             }
             let key = drawingDirectory.appendingPathComponent(page.drawingFileName!).path
+            let metadataSaveFailure: String?
             do {
-                try MacDrawingStorage.write(strokes, name: page.drawingFileName!, directory: drawingDirectory)
                 try self.modelContext?.save()
-                FileStore.saveFailures.removeValue(forKey: key)
-            } catch { FileStore.saveFailures[key] = error.localizedDescription }
+                metadataSaveFailure = nil
+            } catch {
+                metadataSaveFailure = error.localizedDescription
+            }
+            MacDrawingStorage.writeAsync(strokes, name: page.drawingFileName!, directory: drawingDirectory) { result in
+                switch result {
+                case .success:
+                    if let metadataSaveFailure {
+                        FileStore.saveFailures[key] = metadataSaveFailure
+                    } else {
+                        FileStore.saveFailures.removeValue(forKey: key)
+                    }
+                case .failure(let error):
+                    FileStore.saveFailures[key] = error.localizedDescription
+                }
+            }
         }
         return pageView
     }
