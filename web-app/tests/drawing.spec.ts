@@ -65,6 +65,36 @@ test("desktop-style drawing tools save editable ink, shapes, history, and PDF to
   await expect(page.getByRole("navigation", { name: "Notebooks", exact: true }).getByRole("link", { name: /Drawing workspace/ })).toBeVisible();
 });
 
+test("automatically appending a page preserves the current viewport", async ({ page, context, request }) => {
+  await installSession(context, request, "?user=invited");
+  const id = crypto.randomUUID();
+  const document = newDocument("Continuous pages");
+  document.pages[0].strokes.push({
+    id: crypto.randomUUID(),
+    tool: "pen",
+    geometry: "polyline",
+    points: [{ x: 100, y: 120 }, { x: 140, y: 150 }],
+    color: "#000000",
+    width: 3,
+    opacity: 1,
+  });
+  await context.request.post("/api/notebooks", { headers: mutationHeaders, data: { id, document, mutationId: crypto.randomUUID() } });
+  await page.goto(`/notebooks/${id}`);
+
+  const viewport = page.getByLabel("Notebook canvas");
+  await expect(page.getByRole("application", { name: "Drawing page 1" })).toHaveAttribute("data-stroke-count", "1");
+  const scrollTop = await viewport.evaluate(node => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  });
+  const box = (await viewport.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 100);
+
+  await expect(page.getByRole("application", { name: "Drawing page 2" })).toBeAttached();
+  await expect.poll(() => viewport.evaluate(node => node.scrollTop)).toBeLessThan(scrollTop + 60);
+});
+
 test("ink appears during a stroke and survives local draft save and reload", async ({ page, context, request }) => {
   await installSession(context, request, "?user=invited");
   const id = crypto.randomUUID();

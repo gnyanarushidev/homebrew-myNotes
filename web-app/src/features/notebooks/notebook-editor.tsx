@@ -66,7 +66,7 @@ function NotebookSurface({ notebookId, document, update, status, error, conflict
     setCurrentPage(index);
     requestAnimationFrame(() => viewport.current?.querySelectorAll<HTMLElement>("[data-page-frame]")[index]?.scrollIntoView({ block: "start", inline: "center" }));
   }
-  function addPage() { if (document.pages.length < 300) { commit({ ...document, pages: [...document.pages, newPage(page.size)] }); goTo(document.pages.length); } }
+  function addPage(navigate = true) { if (document.pages.length < 300) { commit({ ...document, pages: [...document.pages, newPage(page.size)] }); if (navigate) goTo(document.pages.length); } }
   function fit() {
     const node = viewport.current;
     if (node) setZoom(Math.max(20, Math.min(150, Math.floor(Math.min((node.clientWidth - 60) / size.width, (node.clientHeight - 145) / size.height) * 100))));
@@ -139,7 +139,7 @@ function NotebookSurface({ notebookId, document, update, status, error, conflict
     </Dialog>
     <div className={styles.canvasArea} onWheelCapture={event => {
       const node = viewport.current!, last = document.pages.at(-1)!;
-      if (node.contains(event.target as Node) && !event.ctrlKey && !event.metaKey && event.deltaY > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 2 && last.strokes.length && appendedAfter.current !== last.id && document.pages.length < 300) { appendedAfter.current = last.id; addPage(); }
+      if (node.contains(event.target as Node) && !event.ctrlKey && !event.metaKey && event.deltaY > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 2 && last.strokes.length && appendedAfter.current !== last.id && document.pages.length < 300) { appendedAfter.current = last.id; addPage(false); }
     }}>
       <FloatingTools tool={tool} choose={choose} color={color} setColor={setColor} width={width} setWidth={setWidth} opacity={opacity} setOpacity={setOpacity} canDelete={selection.ids.length > 0} remove={removeSelection} undo={undo} redo={redo} canUndo={history.past.length > 0} canRedo={history.future.length > 0} />
       {(error || exportError) && <div className={styles.notice} role="alert">{error || exportError} {conflict && <button type="button" onClick={() => void keepBoth()}>Save conflict copy</button>}</div>}
@@ -150,7 +150,7 @@ function NotebookSurface({ notebookId, document, update, status, error, conflict
         const index = frames.findIndex(frame => frame.getBoundingClientRect().bottom > center);
         if (index >= 0) setCurrentPage(index);
       }}>
-        <div className={styles.pages}>{document.pages.map((item, index) => { const style = effectiveStyle(document, item); return <section key={item.id} className={styles.pageFrame} data-page-frame aria-label={`Page ${index + 1}`}><PageCanvas page={item} index={index} zoom={zoom} template={style.template} paperColor={style.color} tool={tool} color={color} width={width} opacity={opacity} selection={selection} select={select} commit={strokes => changePage(item.id, { strokes })} text={text => changePage(item.id, { text })} focus={() => setCurrentPage(index)} editing={editing} /><span className={styles.pageNumber}>{index + 1}</span></section>; })}<button type="button" className={styles.addPage} disabled={document.pages.length >= 300} onClick={addPage}><Icon name="plus" width="15" />Add page</button></div>
+        <div className={styles.pages}>{document.pages.map((item, index) => { const style = effectiveStyle(document, item); return <section key={item.id} className={styles.pageFrame} data-page-frame aria-label={`Page ${index + 1}`}><PageCanvas page={item} index={index} zoom={zoom} template={style.template} paperColor={style.color} tool={tool} color={color} width={width} opacity={opacity} selection={selection} select={select} commit={strokes => changePage(item.id, { strokes })} text={text => changePage(item.id, { text })} focus={() => setCurrentPage(index)} editing={editing} /><span className={styles.pageNumber}>{index + 1}</span></section>; })}<button type="button" className={styles.addPage} disabled={document.pages.length >= 300} onClick={() => addPage()}><Icon name="plus" width="15" />Add page</button></div>
       </div>
     </div>
     <footer className={styles.statusbar}>
@@ -158,7 +158,7 @@ function NotebookSurface({ notebookId, document, update, status, error, conflict
       <DisclosureMenu name="Notebook menu" className={styles.notebookMenu} panelClassName={styles.documentPanel} label={<><Icon name="book" width="16" height="16" /><span className={styles.footerTitle}>{document.title}</span><Icon name="chevronDown" width="12" height="12" /></>}>
         <div className={styles.documentIdentity}><label>NOTEBOOK NAME<input aria-label="Notebook title" value={title ?? document.title} maxLength={120} onChange={event => { setTitle(event.target.value); if (event.target.value.trim()) commit({ ...document, title: event.target.value.trim() }); }} onBlur={() => setTitle(null)} /></label><span>{document.pages.length} {document.pages.length === 1 ? "page" : "pages"} · {size.width} × {size.height} pt</span><span>{status}</span></div>
         <div className={styles.documentActions}>
-          <button type="button" aria-label="Add page" disabled={document.pages.length >= 300} onClick={addPage}><Icon name="plus" />Add page</button>
+          <button type="button" aria-label="Add page" disabled={document.pages.length >= 300} onClick={() => addPage()}><Icon name="plus" />Add page</button>
           <button type="button" onClick={() => setSettings(true)}><Icon name="settings" />Paper & page</button>
           <button type="button" disabled={document.pages.length === 1} onClick={() => { commit({ ...document, pages: document.pages.filter(item => item.id !== page.id) }); goTo(Math.max(0, currentPage - 1)); select({ pageId: "", ids: [] }); }}><Icon name="trash" />Delete page</button>
           <span className={styles.menuDivider} />
